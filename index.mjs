@@ -182,6 +182,25 @@ export default function cardcatalog(indexes, opts = {}) {
         ]),
     );
 
+    // Each is opened once and shared. A database holds on to every sublevel ever
+    // opened on it until it closes, so opening them as needed is a leak.
+    const sublevels = Object.fromEntries(
+        Object.entries(indexDbs).map(([k, db]) => [
+            k,
+            {
+                index: db.sublevel('index', {
+                    keyEncoding: charwise,
+                    valueEncoding: indexes[k].valueEncoding ?? 'utf8',
+                }),
+                reverseIndex: db.sublevel('reverseIndex'),
+                fileMeta: db.sublevel('fileMeta', { valueEncoding: 'json' }),
+                problemDocuments: db.sublevel('problemDocuments', {
+                    valueEncoding: 'json',
+                }),
+            },
+        ]),
+    );
+
     // `force` processes the document even if its mtime says it's unchanged. An
     // mtime can't be trusted for that when someone tells us of a change: rapid
     // writes can share a millisecond, and a restored file can be older than the
@@ -208,10 +227,7 @@ export default function cardcatalog(indexes, opts = {}) {
         for (const k of Object.keys(indexes)) {
             const indexConfig = indexes[k];
 
-            const fileMeta =
-                (await indexDbs[k]
-                    .sublevel('fileMeta')
-                    .get(relPath, { valueEncoding: 'json' })) ?? {};
+            const fileMeta = (await sublevels[k].fileMeta.get(relPath)) ?? {};
 
             if (
                 !force &&
@@ -251,12 +267,10 @@ export default function cardcatalog(indexes, opts = {}) {
             debug('Deleting', fileMeta.indexKeys ?? []);
             debug('Emitting', emitted);
 
-            const indexSublevel = await indexDbs[k].sublevel('index');
-            const reverseIndexSublevel =
-                await indexDbs[k].sublevel('reverseIndex');
-            const fileMetaSublevel = await indexDbs[k].sublevel('fileMeta');
-            const problemDocumentsSublevel =
-                await indexDbs[k].sublevel('problemDocuments');
+            const indexSublevel = sublevels[k].index;
+            const reverseIndexSublevel = sublevels[k].reverseIndex;
+            const fileMetaSublevel = sublevels[k].fileMeta;
+            const problemDocumentsSublevel = sublevels[k].problemDocuments;
 
             const oldKeys = fileMeta.indexKeys ?? [];
 
@@ -463,15 +477,10 @@ export default function cardcatalog(indexes, opts = {}) {
         }
     });
 
-    async function* scanIndex(levelDb, indexName, iterOpts) {
-        const indexSublevel = await levelDb.sublevel('index', {
-            keyEncoding: charwise,
-            valueEncoding: indexes[indexName].valueEncoding ?? 'utf8',
-        });
-
-        for await (const [foundKey, levelVal] of indexSublevel.iterator(
-            iterOpts,
-        )) {
+    async function* scanIndex(indexName, iterOpts) {
+        for await (const [foundKey, levelVal] of sublevels[
+            indexName
+        ].index.iterator(iterOpts)) {
             const relPath = foundKey[foundKey.length - 1];
             const absPath = toAbsPath(relPath);
             yield {
@@ -490,7 +499,7 @@ export default function cardcatalog(indexes, opts = {}) {
     }
 
     const indexApis = Object.fromEntries(
-        Object.entries(indexDbs).map(([indexName, levelDb]) => [
+        Object.keys(indexDbs).map((indexName) => [
             indexName,
             {
                 async get(key) {
@@ -518,7 +527,7 @@ export default function cardcatalog(indexes, opts = {}) {
                 async *getMany(queryKey) {
                     assertNoUndefined(queryKey, 'query key');
                     queryKey = normalizeKey(queryKey);
-                    yield* scanIndex(levelDb, indexName, {
+                    yield* scanIndex(indexName, {
                         gte: [...queryKey, KEY_BOTTOM],
                         lte: [...queryKey, KEY_TOP],
                     });
@@ -563,21 +572,15 @@ export default function cardcatalog(indexes, opts = {}) {
                         iterOpts.limit = range.limit;
                     }
 
-                    yield* scanIndex(levelDb, indexName, iterOpts);
+                    yield* scanIndex(indexName, iterOpts);
                 },
 
                 // Documents quarantined because process() threw, as
                 // recorded at the time of the failure.
                 async *problems() {
-                    const problemsSublevel = await levelDb.sublevel(
-                        'problemDocuments',
-                        { valueEncoding: 'json' },
-                    );
-
-                    for await (const [
-                        path,
-                        record,
-                    ] of problemsSublevel.iterator()) {
+                    for await (const [path, record] of sublevels[
+                        indexName
+                    ].problemDocuments.iterator()) {
                         yield { path, ...record };
                     }
                 },
