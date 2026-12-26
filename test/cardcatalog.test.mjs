@@ -1676,7 +1676,9 @@ test('watch:false — a persistent index survives reopen (real materialization)'
     );
     fs.mkdirSync(dataPath, { recursive: true });
     fs.writeFileSync(pathLib.join(dataPath, 'doc1'), 'persistent');
-    await first.reindex(pathLib.join(dataPath, 'doc1'));
+    // Relative, because on Windows the catalog may spell dataPath differently
+    // than we do: CI's temp directory has an 8.3 short name.
+    await first.reindex('doc1');
     await first.close();
 
     const second = cardcatalog(
