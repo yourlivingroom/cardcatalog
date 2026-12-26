@@ -798,6 +798,28 @@ test('rapid updates to the same file do not interleave', async (t) => {
     assert.ok(await catalog.indexes.words.get('two'));
 });
 
+test('reindex() never skips a document by its mtime', async (t) => {
+    const catalog = makeCatalog(t, { words: wordIndex }, NO_WATCH);
+    const at = new Date('2026-01-01T00:00:00.000Z');
+    const write = (content, mtime) => {
+        const path = writeDoc(catalog, 'doc1', content);
+        fs.utimesSync(path, mtime, mtime);
+        return path;
+    };
+
+    await catalog.reindex(write('first', at));
+
+    // Rapid writes can share a millisecond.
+    await catalog.reindex(write('second', at));
+    assert.equal(await catalog.indexes.words.get('first'), null);
+    assert.ok(await catalog.indexes.words.get('second'));
+
+    // Restoring a backup can bring back an older mtime.
+    await catalog.reindex(write('restored', new Date(at.getTime() - 60_000)));
+    assert.equal(await catalog.indexes.words.get('second'), null);
+    assert.ok(await catalog.indexes.words.get('restored'));
+});
+
 test('a quarantined document is recorded and reported', async (t) => {
     const catalog = makeCatalog(t, {
         words: {

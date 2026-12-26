@@ -182,7 +182,11 @@ export default function cardcatalog(indexes, opts = {}) {
         ]),
     );
 
-    async function updatePath(relPath, remove, stats) {
+    // `force` processes the document even if its mtime says it's unchanged. An
+    // mtime can't be trusted for that when someone tells us of a change: rapid
+    // writes can share a millisecond, and a restored file can be older than the
+    // one it replaces.
+    async function updatePath(relPath, remove, stats, force) {
         let fileContent;
         if (!remove) {
             try {
@@ -210,6 +214,7 @@ export default function cardcatalog(indexes, opts = {}) {
                     .get(relPath, { valueEncoding: 'json' })) ?? {};
 
             if (
+                !force &&
                 !remove &&
                 !fileMeta.failed &&
                 fileMeta.updatedAt &&
@@ -362,10 +367,12 @@ export default function cardcatalog(indexes, opts = {}) {
     // pending count — which 'idle' watches — covers it.
     const fileTails = new Map();
 
-    function queueFileUpdate(relPath, remove, stats) {
+    function queueFileUpdate(relPath, remove, stats, force) {
         return queue.add(() => {
             const tail = fileTails.get(relPath) ?? Promise.resolve();
-            const run = tail.then(() => updatePath(relPath, remove, stats));
+            const run = tail.then(() =>
+                updatePath(relPath, remove, stats, force),
+            );
 
             const tracked = run
                 .catch(() => {})
@@ -589,7 +596,8 @@ export default function cardcatalog(indexes, opts = {}) {
         indexPath: opts.indexPath,
 
         // "This document changed — do the usual thing for it, now." Same
-        // handling as a watcher event, including shouldIndex: a filtered
+        // handling as a watcher event, except that its mtime doesn't matter.
+        // That includes shouldIndex: a filtered
         // document is left alone and this resolves false. Goes through the
         // same queue as watcher-driven updates (so no race) and is
         // idempotent with them. A missing file means "removed". Takes a
@@ -622,7 +630,7 @@ export default function cardcatalog(indexes, opts = {}) {
             if (!opts.shouldIndex(relPath, stats)) {
                 return false;
             }
-            await queueFileUpdate(relPath, false, stats);
+            await queueFileUpdate(relPath, false, stats, true);
             return true;
         },
     });

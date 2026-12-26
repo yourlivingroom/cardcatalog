@@ -235,8 +235,9 @@ export interface Catalog<
 
     /**
      * "This document changed — do the usual thing for it, now." Handles the
-     * path exactly as a watcher event would, `shouldIndex` included, rather
-     * than waiting for the watcher to notice. Accepts a dataPath-relative or
+     * path as a watcher event would, `shouldIndex` included, rather than
+     * waiting for the watcher to notice. Unlike the watcher, it never skips a
+     * document because its mtime hasn't moved. Accepts a dataPath-relative or
      * absolute path; rejects paths outside `dataPath`.
      *
      * @returns true if the document was processed (indexed, or de-indexed

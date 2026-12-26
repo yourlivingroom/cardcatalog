@@ -141,9 +141,9 @@ may provide:
   for the specified document. Useful for read-your-writes situations. Resolves
   to `true` if the document was handled, or `false` if `shouldIndex()` filtered
   it out. Note that "handled" doesn't guarantee `process()` ran: a deleted
-  document is de-indexed instead, and one whose mtime hasn't moved since it was
-  last indexed is skipped as already up to date. Path should be
-  `dataPath`-relative or absolute.
+  document is de-indexed instead. Unlike the watcher, it never skips a document
+  because its mtime hasn't moved. Path should be `dataPath`-relative or
+  absolute.
 - `catalog.close()` - stop watching, drain pending work, close the databases.
   Returns a promise that resolves when cleanup is complete.
 - Event `'idle'` - emitted whenever the catalog goes fully quiescent: the
