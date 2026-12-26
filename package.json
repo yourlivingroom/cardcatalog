@@ -1,6 +1,6 @@
 {
     "name": "@yourlivingroom/cardcatalog",
-    "version": "0.3.1",
+    "version": "0.3.2",
     "description": "Persistent, incrementally-maintained LevelDB indexes over a watched directory",
     "keywords": [
         "index",
