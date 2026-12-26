@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import pathLib from 'node:path';
 
+import { ClassicLevel } from 'classic-level';
 import { once } from 'node:events';
 import { test } from 'node:test';
 
@@ -818,6 +819,39 @@ test('reindex() never skips a document by its mtime', async (t) => {
     await catalog.reindex(write('restored', new Date(at.getTime() - 60_000)));
     assert.equal(await catalog.indexes.words.get('second'), null);
     assert.ok(await catalog.indexes.words.get('restored'));
+});
+
+test('using a catalog opens no more sublevels', async (t) => {
+    const catalog = makeCatalog(
+        t,
+        {
+            words: {
+                ...wordIndex,
+                process: (content, emit) => {
+                    if (content.toString('utf8').includes('boom')) {
+                        throw new Error('kaboom');
+                    }
+                    wordIndex.process(content, emit);
+                },
+            },
+        },
+        NO_WATCH,
+    );
+    // LevelDB holds on to each until the database closes, so any that are
+    // opened along the way add up for as long as the process runs.
+    const opened = t.mock.method(ClassicLevel.prototype, 'sublevel');
+
+    for (const content of ['one', 'boom', 'two']) {
+        await catalog.reindex(writeDoc(catalog, 'doc1', content));
+        await collect(catalog.indexes.words.problems());
+    }
+    assert.ok(await catalog.indexes.words.get('two'));
+    assert.equal((await collect(catalog.indexes.words.getRange())).length, 1);
+    fs.unlinkSync(pathLib.join(catalog.dataPath, 'doc1'));
+    await catalog.reindex('doc1');
+    assert.equal(await catalog.indexes.words.get('two'), null);
+
+    assert.equal(opened.mock.callCount(), 0);
 });
 
 test('a quarantined document is recorded and reported', async (t) => {

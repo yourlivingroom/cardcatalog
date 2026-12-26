@@ -46,7 +46,7 @@ Data flow: chokidar watches `opts.dataPath` (default `./db`). File add/change/un
 
 `opts.inline` returns an entirely different catalog (`inlineCatalog`), built before any database or watcher exists: queries walk the collection and run `process()` in memory. It reproduces stored-index results rather than approximating them, by keying entries with the same `charwise.encode([...emittedKey, path])` a stored index writes — charwise encodings compare lexicographically in charwise order, so the same bounds and sentinels give the same ordering and subtree semantics. It reads only (creates neither directory), `close()`/`reindex()` have nothing to do, `indexPath` is `undefined`, and `'problem'`/`'resolved'` are not emitted since there is no stored state to transition. Live/inline parity is pinned by a loop in the test file that runs the same assertions against both modes.
 
-Each named index is its own `ClassicLevel` database under `opts.indexPath/<name>`, with four sublevels:
+Each named index is its own `ClassicLevel` database under `opts.indexPath/<name>`, with four sublevels, all opened once at construction and shared. A database holds on to every sublevel opened on it until it closes, so never open one per use:
 
 - `index` — emitted key → emitted value (valueEncoding from the index config, default utf8)
 - `reverseIndex` — emitted key → file path (used to clean up a file's old entries on reindex)
