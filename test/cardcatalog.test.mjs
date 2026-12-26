@@ -1666,9 +1666,6 @@ test('watch:false — a persistent index survives reopen (real materialization)'
     const root = fs.mkdtempSync(pathLib.join(os.tmpdir(), 'cardcatalog-'));
     const dataPath = pathLib.join(root, 'db');
     const indexPath = pathLib.join(root, 'index');
-    t.after(() =>
-        fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }),
-    );
 
     const first = cardcatalog(
         { words: wordIndex },
@@ -1685,6 +1682,10 @@ test('watch:false — a persistent index survives reopen (real materialization)'
         { words: wordIndex },
         { dataPath, indexPath, watch: false },
     );
-    t.after(() => second.close());
+    t.after(async () => {
+        // In this order: Windows won't delete files that are open.
+        await second.close();
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+    });
     assert.ok(await second.indexes.words.get('persistent'));
 });
