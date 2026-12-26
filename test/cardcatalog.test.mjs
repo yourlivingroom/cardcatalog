@@ -798,6 +798,28 @@ test('rapid updates to the same file do not interleave', async (t) => {
     assert.ok(await catalog.indexes.words.get('two'));
 });
 
+test('reindex() never skips a document by its mtime', async (t) => {
+    const catalog = makeCatalog(t, { words: wordIndex }, NO_WATCH);
+    const at = new Date('2026-01-01T00:00:00.000Z');
+    const write = (content, mtime) => {
+        const path = writeDoc(catalog, 'doc1', content);
+        fs.utimesSync(path, mtime, mtime);
+        return path;
+    };
+
+    await catalog.reindex(write('first', at));
+
+    // Rapid writes can share a millisecond.
+    await catalog.reindex(write('second', at));
+    assert.equal(await catalog.indexes.words.get('first'), null);
+    assert.ok(await catalog.indexes.words.get('second'));
+
+    // Restoring a backup can bring back an older mtime.
+    await catalog.reindex(write('restored', new Date(at.getTime() - 60_000)));
+    assert.equal(await catalog.indexes.words.get('second'), null);
+    assert.ok(await catalog.indexes.words.get('restored'));
+});
+
 test('a quarantined document is recorded and reported', async (t) => {
     const catalog = makeCatalog(t, {
         words: {
@@ -1644,9 +1666,6 @@ test('watch:false — a persistent index survives reopen (real materialization)'
     const root = fs.mkdtempSync(pathLib.join(os.tmpdir(), 'cardcatalog-'));
     const dataPath = pathLib.join(root, 'db');
     const indexPath = pathLib.join(root, 'index');
-    t.after(() =>
-        fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }),
-    );
 
     const first = cardcatalog(
         { words: wordIndex },
@@ -1654,13 +1673,19 @@ test('watch:false — a persistent index survives reopen (real materialization)'
     );
     fs.mkdirSync(dataPath, { recursive: true });
     fs.writeFileSync(pathLib.join(dataPath, 'doc1'), 'persistent');
-    await first.reindex(pathLib.join(dataPath, 'doc1'));
+    // Relative, because on Windows the catalog may spell dataPath differently
+    // than we do: CI's temp directory has an 8.3 short name.
+    await first.reindex('doc1');
     await first.close();
 
     const second = cardcatalog(
         { words: wordIndex },
         { dataPath, indexPath, watch: false },
     );
-    t.after(() => second.close());
+    t.after(async () => {
+        // In this order: Windows won't delete files that are open.
+        await second.close();
+        fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 });
+    });
     assert.ok(await second.indexes.words.get('persistent'));
 });
